@@ -81,8 +81,9 @@ with kpi5:
 
 st.divider()
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs(
-    ["P&L Overview", "Profitability", "Balance Sheet", "Cash Flow", "Segments & Ratios"]
+tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(
+    ["P&L Overview", "Profitability", "Expense Analysis", "Balance Sheet",
+     "Cash Flow", "Turnover & Efficiency", "Growth & Segments"]
 )
 
 # ---- TAB 1: P&L Overview ----
@@ -194,8 +195,94 @@ with tab2:
                      labels={'eps_diluted': 'EPS ($)', 'fiscal_year': 'Year'})
         st.plotly_chart(fig, use_container_width=True)
 
-# ---- TAB 3: Balance Sheet ----
+# ---- TAB 3: Expense Analysis ----
 with tab3:
+    is_pd['COGS_pct'] = is_pd['cost_of_goods_sold'] / is_pd['revenue'] * 100
+    is_pd['RD_pct'] = is_pd['research_development'] / is_pd['revenue'] * 100
+    is_pd['SGA_pct'] = (is_pd['selling_expenses'] + is_pd['general_admin_expenses']) / is_pd['revenue'] * 100
+
+    col1, col2 = st.columns(2)
+    with col1:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=is_pd['label'], y=is_pd['COGS_pct'],
+                                 mode='lines+markers', name='COGS %', line=dict(color='#E74C3C', width=2)))
+        fig.add_trace(go.Scatter(x=is_pd['label'], y=is_pd['RD_pct'],
+                                 mode='lines+markers', name='R&D %', line=dict(color='#3498DB', width=2)))
+        fig.add_trace(go.Scatter(x=is_pd['label'], y=is_pd['SGA_pct'],
+                                 mode='lines+markers', name='SG&A %', line=dict(color='#F39C12', width=2)))
+        fig.update_layout(title='Expense Ratios as % of Revenue', yaxis_tickformat='.1f')
+        st.plotly_chart(fig, use_container_width=True)
+
+    with col2:
+        yearly_expense = is_pd.groupby('fiscal_year').agg(
+            Revenue=('revenue', 'sum'),
+            COGS=('cost_of_goods_sold', 'sum'),
+            RD=('research_development', 'sum'),
+            SG=('selling_expenses', 'sum'),
+            GA=('general_admin_expenses', 'sum'),
+        ).reset_index()
+        for col in ['COGS', 'RD', 'SG', 'GA']:
+            yearly_expense[f'{col}_Growth'] = yearly_expense[col].pct_change() * 100
+        fig = go.Figure()
+        for col, color, name in [('COGS_Growth', '#E74C3C', 'COGS'), ('RD_Growth', '#3498DB', 'R&D'),
+                                  ('SG_Growth', '#F39C12', 'Selling'), ('GA_Growth', '#9B59B6', 'G&A')]:
+            fig.add_trace(go.Bar(name=name, x=yearly_expense['fiscal_year'][1:],
+                                 y=yearly_expense[col][1:], marker_color=color))
+        fig.update_layout(title='Expense Growth Rates (% YoY)', barmode='group')
+        st.plotly_chart(fig, use_container_width=True)
+
+    col1, col2 = st.columns(2)
+    with col1:
+        is_sorted = is_pd.sort_values(['fiscal_year', 'fiscal_quarter'])
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(name='COGS', x=is_sorted['label'],
+                                 y=is_sorted['cost_of_goods_sold'].values/1e6,
+                                 mode='lines', stackgroup='one', line=dict(width=0), fillcolor='#E74C3C'))
+        rd_vals = is_sorted['cost_of_goods_sold'].values + is_sorted['research_development'].values
+        fig.add_trace(go.Scatter(name='R&D', x=is_sorted['label'], y=rd_vals/1e6,
+                                 mode='lines', stackgroup='one', line=dict(width=0), fillcolor='#3498DB'))
+        sg_vals = rd_vals + is_sorted['selling_expenses'].values
+        fig.add_trace(go.Scatter(name='Selling', x=is_sorted['label'], y=sg_vals/1e6,
+                                 mode='lines', stackgroup='one', line=dict(width=0), fillcolor='#F39C12'))
+        ga_vals = sg_vals + is_sorted['general_admin_expenses'].values
+        fig.add_trace(go.Scatter(name='G&A', x=is_sorted['label'], y=ga_vals/1e6,
+                                 mode='lines', stackgroup='one', line=dict(width=0), fillcolor='#9B59B6'))
+        interest_vals = ga_vals + is_sorted['interest_expense'].values
+        fig.add_trace(go.Scatter(name='Interest', x=is_sorted['label'], y=interest_vals/1e6,
+                                 mode='lines', stackgroup='one', line=dict(width=0), fillcolor='#1ABC9C'))
+        fig.update_layout(title='Expense Stack ($M) - Cost Structure Over Time')
+        st.plotly_chart(fig, use_container_width=True)
+
+    with col2:
+        last = is_pd[(is_pd['fiscal_year'] == latest_year) & (is_pd['fiscal_quarter'] == latest_q)].iloc[0]
+        fig = go.Figure(go.Waterfall(
+            name="Expenses", orientation="v",
+            measure=["relative", "relative", "relative", "relative", "relative", "total"],
+            x=["Revenue", "COGS", "R&D", "SG&A", "Interest & Tax", "Net Income"],
+            y=[last['revenue'], -last['cost_of_goods_sold'], -last['research_development'],
+               -(last['selling_expenses']+last['general_admin_expenses']),
+               -(last['interest_expense']+last['tax_expense']), last['net_income']],
+            connector={"line": {"color": "rgb(63,63,63)"}},
+            decreasing={"marker": {"color": "#E74C3C"}},
+            increasing={"marker": {"color": "#27AE60"}},
+            totals={"marker": {"color": "#2E86AB"}}
+        ))
+        fig.update_layout(title=f"Revenue to Net Income Waterfall ({latest_year} Q{latest_q})")
+        st.plotly_chart(fig, use_container_width=True)
+
+    st.dataframe(yearly_expense[['fiscal_year', 'COGS', 'RD', 'SG', 'GA', 'COGS_Growth', 'RD_Growth']].round(1),
+                 use_container_width=True, hide_index=True,
+                 column_config={
+                     'COGS': st.column_config.NumberColumn(format="$%.0f"),
+                     'RD': st.column_config.NumberColumn(format="$%.0f"),
+                     'SG': st.column_config.NumberColumn(format="$%.0f"),
+                     'GA': st.column_config.NumberColumn(format="$%.0f"),
+                     'COGS_Growth': st.column_config.NumberColumn(format="%.1f%%"),
+                     'RD_Growth': st.column_config.NumberColumn(format="%.1f%%"),
+                 })
+
+# ---- TAB 4: Balance Sheet ----
+with tab4:
     col1, col2 = st.columns(2)
     with col1:
         bs_pd['label'] = bs_pd['fiscal_year'].astype(str) + '-Q' + bs_pd['fiscal_quarter'].astype(str)
@@ -237,8 +324,8 @@ with tab3:
                      title='Asset Composition', hole=0.4)
         st.plotly_chart(fig, use_container_width=True)
 
-# ---- TAB 4: Cash Flow ----
-with tab4:
+# ---- TAB 5: Cash Flow ----
+with tab5:
     col1, col2 = st.columns(2)
     with col1:
         cf_pd['label'] = cf_pd['fiscal_year'].astype(str) + '-Q' + cf_pd['fiscal_quarter'].astype(str)
@@ -285,8 +372,119 @@ with tab4:
         fig.add_hline(y=100, line_dash="dash", line_color="green", annotation_text="100%")
         st.plotly_chart(fig, use_container_width=True)
 
-# ---- TAB 5: Segments & Ratios ----
-with tab5:
+# ---- TAB 6: Turnover & Efficiency ----
+with tab6:
+    merged_bs = bs_pd.merge(is_pd[['period_id', 'revenue', 'cost_of_goods_sold']], on='period_id',
+                             suffixes=('_bs', '_is'))
+    merged_bs['AR_Turnover'] = merged_bs['revenue'] / merged_bs['accounts_receivable']
+    merged_bs['Inv_Turnover'] = merged_bs['cost_of_goods_sold'] / merged_bs['inventory']
+    merged_bs['AP_Turnover'] = merged_bs['cost_of_goods_sold'] / merged_bs['accounts_payable']
+    merged_bs['DSO'] = 365 / merged_bs['AR_Turnover']
+    merged_bs['DIO'] = 365 / merged_bs['Inv_Turnover']
+    merged_bs['DPO'] = 365 / merged_bs['AP_Turnover']
+    merged_bs['CCC'] = merged_bs['DSO'] + merged_bs['DIO'] - merged_bs['DPO']
+    merged_bs['WC'] = merged_bs['total_current_assets'] - merged_bs['total_current_liabilities']
+    merged_bs['WC_Turnover'] = merged_bs['revenue'] / merged_bs['WC']
+
+    col1, col2 = st.columns(2)
+    with col1:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=merged_bs['label'], y=merged_bs['AR_Turnover'],
+                                 mode='lines+markers', name='AR Turnover', line=dict(color='#3498DB', width=2)))
+        fig.add_trace(go.Scatter(x=merged_bs['label'], y=merged_bs['Inv_Turnover'],
+                                 mode='lines+markers', name='Inventory Turnover', line=dict(color='#27AE60', width=2)))
+        fig.update_layout(title='Asset Turnover Ratios (x)')
+        st.plotly_chart(fig, use_container_width=True)
+
+    with col2:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=merged_bs['label'], y=merged_bs['DSO'],
+                                 mode='lines+markers', name='DSO (Days)', line=dict(color='#E74C3C', width=2)))
+        fig.add_trace(go.Scatter(x=merged_bs['label'], y=merged_bs['DIO'],
+                                 mode='lines+markers', name='DIO (Days)', line=dict(color='#F39C12', width=2)))
+        fig.add_trace(go.Scatter(x=merged_bs['label'], y=merged_bs['DPO'],
+                                 mode='lines+markers', name='DPO (Days)', line=dict(color='#8E44AD', width=2)))
+        fig.update_layout(title='Days Sales Outstanding, Inventory, Payable')
+        st.plotly_chart(fig, use_container_width=True)
+
+    col1, col2 = st.columns(2)
+    with col1:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=merged_bs['label'], y=merged_bs['CCC'],
+                                 mode='lines+markers', name='CCC', line=dict(color='#E67E22', width=3)))
+        fig.add_hline(y=0, line_dash="dash", line_color="gray")
+        fig.update_layout(title='Cash Conversion Cycle (Days)')
+        st.plotly_chart(fig, use_container_width=True)
+
+    with col2:
+        fig = go.Figure()
+        fig.add_trace(go.Bar(x=merged_bs['label'], y=merged_bs['WC']/1e6, name='Working Capital',
+                             marker_color='#3498DB'))
+        fig.add_trace(go.Scatter(x=merged_bs['label'], y=merged_bs['WC_Turnover'],
+                                 mode='lines+markers', name='WC Turnover (x)',
+                                 line=dict(color='#E74C3C', width=2), yaxis='y2'))
+        fig.update_layout(title='Working Capital ($M) & Turnover',
+                          yaxis=dict(title='Working Capital ($M)'),
+                          yaxis2=dict(title='Turnover (x)', overlaying='y', side='right'))
+        st.plotly_chart(fig, use_container_width=True)
+
+    # Asset cost efficiency
+    cf_pd_labeled = cf_df.merge(periods, on='period_id')
+    cf_pd_labeled['label'] = cf_pd_labeled['fiscal_year'].astype(str) + '-Q' + cf_pd_labeled['fiscal_quarter'].astype(str)
+    asset_eff = bs_pd.merge(cf_pd_labeled[['period_id', 'capital_expenditures', 'depreciation_amortization', 'label']],
+                             on='period_id', suffixes=('_bs', '_cf'))
+    asset_eff['Capex_Rev'] = abs(asset_eff['capital_expenditures']) / asset_eff['revenue'] * 100
+    asset_eff['Capex_Depr'] = abs(asset_eff['capital_expenditures']) / asset_eff['depreciation_amortization']
+    asset_eff['PPE_Turn'] = asset_eff['revenue'] / asset_eff['property_plant_equipment']
+    asset_eff['Asset_Turn'] = asset_eff['revenue'] / asset_eff['total_assets']
+
+    st.subheader("Asset Cost & Efficiency")
+    col1, col2 = st.columns(2)
+    with col1:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=asset_eff['label'], y=asset_eff['Capex_Rev'],
+                                 mode='lines+markers', name='Capex/Revenue %', line=dict(color='#E67E22', width=2)))
+        fig.update_layout(title='Capital Expenditure as % of Revenue')
+        st.plotly_chart(fig, use_container_width=True)
+
+    with col2:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=asset_eff['label'], y=asset_eff['Capex_Depr'],
+                                 mode='lines+markers', name='Capex/Depr', line=dict(color='#3498DB', width=2)))
+        fig.add_hline(y=1.0, line_dash="dash", line_color="red", annotation_text="Maintenance = 1.0")
+        fig.update_layout(title='Capex / Depreciation Ratio (>1 = Growth)')
+        st.plotly_chart(fig, use_container_width=True)
+
+    col1, col2 = st.columns(2)
+    with col1:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=asset_eff['label'], y=asset_eff['PPE_Turn'],
+                                 mode='lines+markers', name='PPE Turnover', line=dict(color='#27AE60', width=2)))
+        fig.update_layout(title='PP&E Turnover (Revenue / Net PPE)')
+        st.plotly_chart(fig, use_container_width=True)
+
+    with col2:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=asset_eff['label'], y=asset_eff['Asset_Turn'],
+                                 mode='lines+markers', name='Asset Turnover', line=dict(color='#8E44AD', width=2)))
+        fig.update_layout(title='Asset Turnover (Revenue / Total Assets)')
+        st.plotly_chart(fig, use_container_width=True)
+
+    st.subheader("Capex vs Depreciation")
+    cf_yearly = cf_pd_labeled.groupby('fiscal_year').agg(
+        Capex=('capital_expenditures', 'sum'),
+        Depreciation=('depreciation_amortization', 'sum')
+    ).reset_index()
+    fig = go.Figure()
+    fig.add_trace(go.Bar(x=cf_yearly['fiscal_year']-0.12, y=abs(cf_yearly['Capex'])/1e6,
+                         name='Capex', marker_color='#E67E22', width=0.2))
+    fig.add_trace(go.Bar(x=cf_yearly['fiscal_year']+0.12, y=cf_yearly['Depreciation']/1e6,
+                         name='Depreciation', marker_color='#3498DB', width=0.2))
+    fig.update_layout(title='Capital Expenditures vs Depreciation ($M)')
+    st.plotly_chart(fig, use_container_width=True)
+
+# ---- TAB 7: Growth & Segments ----
+with tab7:
     col1, col2 = st.columns(2)
     with col1:
         seg_data = seg_pd.groupby(['fiscal_year', 'segment_name'])['revenue'].sum().reset_index()
@@ -302,6 +500,36 @@ with tab5:
         fig = px.line(reg_data, x='fiscal_year', y='revenue', color='region',
                       markers=True, title='Revenue by Region',
                       labels={'revenue': 'Revenue ($)', 'fiscal_year': 'Year'})
+        st.plotly_chart(fig, use_container_width=True)
+
+    st.subheader("Growth Decomposition")
+    col1, col2 = st.columns(2)
+    with col1:
+        is_sorted = is_pd.sort_values(['fiscal_year', 'fiscal_quarter'])
+        is_sorted['TTM_Rev'] = is_sorted['revenue'].rolling(4, min_periods=4).sum()
+        is_sorted['TTM_NI'] = is_sorted['net_income'].rolling(4, min_periods=4).sum()
+        is_sorted['TTM_Rev_G'] = is_sorted['TTM_Rev'].pct_change(4) * 100
+        is_sorted['TTM_NI_G'] = is_sorted['TTM_NI'].pct_change(4) * 100
+        ttm = is_sorted.dropna(subset=['TTM_Rev_G'])
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=ttm['label'], y=ttm['TTM_Rev_G'],
+                                 mode='lines+markers', name='TTM Revenue Growth',
+                                 line=dict(color='#3498DB', width=2)))
+        fig.add_trace(go.Scatter(x=ttm['label'], y=ttm['TTM_NI_G'],
+                                 mode='lines+markers', name='TTM Net Income Growth',
+                                 line=dict(color='#E74C3C', width=2)))
+        fig.add_hline(y=0, line_dash="dash", line_color="gray")
+        fig.update_layout(title='Trailing Twelve Months Growth Rates (%)')
+        st.plotly_chart(fig, use_container_width=True)
+
+    with col2:
+        seg_data = seg_pd.groupby(['fiscal_year', 'segment_name'])['revenue'].sum().reset_index()
+        seg_pivot = seg_data.pivot(index='fiscal_year', columns='segment_name', values='revenue').fillna(0)
+        seg_pct = seg_pivot.div(seg_pivot.sum(axis=1), axis=0) * 100
+        fig = go.Figure()
+        for seg in seg_pct.columns:
+            fig.add_trace(go.Bar(name=seg, x=seg_pct.index, y=seg_pct[seg]))
+        fig.update_layout(title='Revenue Mix % by Segment', barmode='stack', yaxis_tickformat='.1f')
         st.plotly_chart(fig, use_container_width=True)
 
     col1, col2 = st.columns(2)
