@@ -431,8 +431,10 @@ with tab6:
     # Asset cost efficiency
     cf_pd_labeled = cf_df.merge(periods, on='period_id')
     cf_pd_labeled['label'] = cf_pd_labeled['fiscal_year'].astype(str) + '-Q' + cf_pd_labeled['fiscal_quarter'].astype(str)
-    asset_eff = bs_pd.merge(cf_pd_labeled[['period_id', 'capital_expenditures', 'depreciation_amortization', 'label']],
-                             on='period_id', suffixes=('_bs', '_cf'))
+    asset_base = bs_pd.merge(cf_pd_labeled[['period_id', 'capital_expenditures', 'depreciation_amortization']],
+                              on='period_id', suffixes=('_bs', '_cf'))
+    asset_eff = asset_base.merge(is_pd[['period_id', 'revenue', 'cost_of_goods_sold']], on='period_id')
+    asset_eff['label'] = asset_eff['fiscal_year'].astype(str) + '-Q' + asset_eff['fiscal_quarter'].astype(str)
     asset_eff['Capex_Rev'] = abs(asset_eff['capital_expenditures']) / asset_eff['revenue'] * 100
     asset_eff['Capex_Depr'] = abs(asset_eff['capital_expenditures']) / asset_eff['depreciation_amortization']
     asset_eff['PPE_Turn'] = asset_eff['revenue'] / asset_eff['property_plant_equipment']
